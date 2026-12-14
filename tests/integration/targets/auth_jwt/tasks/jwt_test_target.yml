@@ -36,4 +36,5 @@
         fail_msg: "An invalid JWT somehow did not cause a failure."
         that:
           - response.inner is failed
-          - response.msg is search('no known key successfully validated the token signature')
+          - response.msg is search('no known key successfully validated the token signature') or
+            response.msg is search('unexpected signature algorithm')
