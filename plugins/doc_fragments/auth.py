@@ -235,6 +235,7 @@ class ModuleDocFragment(object):
         vars:
           - name: ansible_hashi_vault_secret_id
             version_added: 1.2.0
+        secret: true
       jwt:
         env:
           - name: ANSIBLE_HASHI_VAULT_JWT
