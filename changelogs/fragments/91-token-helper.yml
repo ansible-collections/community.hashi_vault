@@ -1,3 +1,0 @@
----
-minor_changes:
-  - community.hashi_vault collection - add the ``token_helper`` option to the ``token`` auth method, to retrieve the token by running a Vault token helper executable with the ``get`` operation (https://github.com/ansible-collections/community.hashi_vault/issues/91).
