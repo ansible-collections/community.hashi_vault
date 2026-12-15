@@ -141,7 +141,7 @@
     - name: Authenticate with a token helper that fails (failure expected)
       register: response
       vault_test_auth:
-        url: http://unexpected.invalid
+        url: https://unexpected.invalid
         token_helper: '{{ token_helper_dir.path }}/token-helper'
         want_exception: true
 

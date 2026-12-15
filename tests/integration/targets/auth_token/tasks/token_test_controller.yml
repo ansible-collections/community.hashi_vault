@@ -43,7 +43,7 @@
 
     - name: Authenticate with a token helper that fails (failure expected)
       set_fact:
-        response: "{{ lookup('vault_test_auth', url='http://unexpected.invalid', token_helper=token_helper_dir.path ~ '/token-helper', want_exception=true) }}"
+        response: "{{ lookup('vault_test_auth', url='https://unexpected.invalid', token_helper=token_helper_dir.path ~ '/token-helper', want_exception=true) }}"
 
     - assert:
         that:
