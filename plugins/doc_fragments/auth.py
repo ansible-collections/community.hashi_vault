@@ -42,8 +42,11 @@ class ModuleDocFragment(object):
       token:
         description:
           - Vault token. Token may be specified explicitly, through the listed [env] vars, and also through the C(VAULT_TOKEN) env var.
-          - If no token is supplied, explicitly or through env, then the plugin will check for a token file, as determined by I(token_path) and I(token_file).
-          - The order of token loading (first found wins) is C(token param -> ansible var -> ANSIBLE_HASHI_VAULT_TOKEN -> VAULT_TOKEN -> token file).
+          - If no token is supplied, explicitly or through env, then the plugin will run the token helper set in I(token_helper), if any.
+          - Otherwise the plugin will check for a token file, as determined by I(token_path) and I(token_file).
+          - >-
+            The order of token loading (first found wins) is
+            C(token param -> ansible var -> ANSIBLE_HASHI_VAULT_TOKEN -> VAULT_TOKEN -> token helper -> token file).
         type: str
       token_path:
         description: If no token is specified, will try to read the I(token_file) from this path.
@@ -52,6 +55,17 @@ class ModuleDocFragment(object):
         description: If no token is specified, will try to read the token from this file in I(token_path).
         default: '.vault-token'
         type: str
+      token_helper:
+        description:
+          - Path to a L(Vault token helper,https://developer.hashicorp.com/vault/docs/commands/token-helper) executable.
+          - If no token is specified, the helper is run with the single argument C(get) and the token is read from its standard output.
+          - The helper is run with the current environment, plus C(VAULT_ADDR) set to the effective value of the I(url) option.
+          - Only the C(get) operation is used. The token is never stored or erased through the helper.
+          - The helper is run where the plugin or module runs, so for modules it must exist on the target host.
+          - The Vault CLI configuration file is not read, so the helper must be set with this option even if the CLI is already configured to use it.
+          - When set, the token file determined by I(token_path) and I(token_file) is not used.
+        type: path
+        version_added: 7.2.0
       token_validate:
         description:
           - For token auth, will perform a C(lookup-self) operation to determine the token's validity before using it.
@@ -191,6 +205,14 @@ class ModuleDocFragment(object):
         vars:
           - name: ansible_hashi_vault_token_file
             version_added: 1.2.0
+      token_helper:
+        env:
+          - name: ANSIBLE_HASHI_VAULT_TOKEN_HELPER
+        ini:
+          - section: hashi_vault_collection
+            key: token_helper
+        vars:
+          - name: ansible_hashi_vault_token_helper
       token_validate:
         env:
           - name: ANSIBLE_HASHI_VAULT_TOKEN_VALIDATE

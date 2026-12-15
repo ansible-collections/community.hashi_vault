@@ -30,7 +30,9 @@ def option_dict():
         'token': None,
         'token_path': None,
         'token_file': '.vault-token',
+        'token_helper': None,
         'token_validate': True,
+        'url': None,
     }
 
 
@@ -57,6 +59,18 @@ def token_file_path(fixture_loader):
 @pytest.fixture
 def token_file_content(fixture_loader):
     return fixture_loader('vault-token', parse='raw').strip()
+
+
+@pytest.fixture
+def token_helper(tmp_path):
+    def _token_helper(script, executable=True):
+        helper = tmp_path / 'token-helper'
+        helper.write_text('#!/bin/sh\n%s\n' % script)
+        helper.chmod(0o755 if executable else 0o644)
+
+        return str(helper)
+
+    return _token_helper
 
 
 @pytest.fixture(params=[hvac.exceptions.InvalidRequest(), hvac.exceptions.Forbidden(), hvac.exceptions.InvalidPath()])
@@ -106,6 +120,84 @@ class TestAuthToken(object):
         auth_token.validate()
 
         assert adapter.get_option('token') == token_file_content
+
+    def test_auth_token_validate_by_helper(self, auth_token, adapter, token, token_helper):
+        # the token is surrounded by whitespace to ensure it gets stripped
+        adapter.set_option('token_helper', token_helper('[ "$#" = 1 ] && [ "$1" = get ] && echo "  %s  "' % token))
+
+        auth_token.validate()
+
+        assert adapter.get_option('token') == token
+
+    def test_auth_token_validate_direct_over_helper(self, auth_token, adapter, token, token_helper):
+        adapter.set_options(token=token, token_helper=token_helper('echo from-helper'))
+
+        with mock.patch('subprocess.run') as run:
+            auth_token.validate()
+
+        run.assert_not_called()
+        assert adapter.get_option('token') == token
+
+    def test_auth_token_validate_helper_over_path(self, auth_token, adapter, token, token_helper, token_file_path):
+        head, tail = os.path.split(token_file_path)
+        adapter.set_options(token_path=head, token_file=tail, token_helper=token_helper('echo %s' % token))
+
+        auth_token.validate()
+
+        assert adapter.get_option('token') == token
+
+    @pytest.mark.parametrize('url', ['https://vault.example.com:8200', None])
+    def test_auth_token_validate_helper_vault_addr(self, auth_token, adapter, token_helper, url):
+        adapter.set_options(url=url, token_helper=token_helper('echo "${VAULT_ADDR}"'))
+
+        # when the url option is not set, the environment is passed through untouched
+        with mock.patch.dict(os.environ, {'VAULT_ADDR': 'https://env.example.com:8200'}):
+            auth_token.validate()
+
+        assert adapter.get_option('token') == (url or 'https://env.example.com:8200')
+
+    def test_auth_token_validate_helper_environment(self, auth_token, adapter, token, token_helper):
+        adapter.set_option('token_helper', token_helper('[ "${_TEST_TOKEN_HELPER_VAR}" = value ] && echo %s' % token))
+
+        with mock.patch.dict(os.environ, {'_TEST_TOKEN_HELPER_VAR': 'value'}):
+            auth_token.validate()
+
+        assert adapter.get_option('token') == token
+
+    def test_auth_token_validate_helper_failure(self, auth_token, adapter, token_helper):
+        adapter.set_option('token_helper', token_helper('echo out; echo "some error" >&2; exit 3'))
+
+        with pytest.raises(HashiVaultValueError, match=r"The Vault token helper '[^']+' failed with exit code 3: some error"):
+            auth_token.validate()
+
+        assert adapter.get_option('token') is None
+
+    @pytest.mark.parametrize('script', ['', 'echo', 'echo "   "', 'echo token >&2'])
+    def test_auth_token_validate_helper_no_token(self, auth_token, adapter, token_helper, script):
+        adapter.set_option('token_helper', token_helper(script))
+
+        with pytest.raises(HashiVaultValueError, match=r"The Vault token helper '[^']+' did not return a token\."):
+            auth_token.validate()
+
+    def test_auth_token_validate_helper_missing(self, auth_token, adapter, tmp_path):
+        adapter.set_option('token_helper', str(tmp_path / '__fake_no_helper'))
+
+        with pytest.raises(HashiVaultValueError, match=r"The Vault token helper '[^']+' could not be executed: "):
+            auth_token.validate()
+
+    def test_auth_token_validate_helper_not_executable(self, auth_token, adapter, token_helper):
+        adapter.set_option('token_helper', token_helper('echo token', executable=False))
+
+        with pytest.raises(HashiVaultValueError, match=r"The Vault token helper '[^']+' could not be executed: "):
+            auth_token.validate()
+
+    def test_auth_token_validate_helper_failure_no_fallback(self, auth_token, adapter, token_helper, token_file_path):
+        # a failing helper must not silently fall back to the token file
+        head, tail = os.path.split(token_file_path)
+        adapter.set_options(token_path=head, token_file=tail, token_helper=token_helper('exit 1'))
+
+        with pytest.raises(HashiVaultValueError, match=r"The Vault token helper '[^']+' failed with exit code 1"):
+            auth_token.validate()
 
     @pytest.mark.parametrize('opt_patch', [
         {},

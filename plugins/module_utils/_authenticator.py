@@ -45,6 +45,7 @@ class HashiVaultAuthenticator():
         token=dict(type='str', no_log=True, default=None),
         token_path=dict(type='str', default=None, no_log=False),
         token_file=dict(type='str', default='.vault-token'),
+        token_helper=dict(type='path', no_log=False),
         token_validate=dict(type='bool', default=False),
         username=dict(type='str'),
         password=dict(type='str', no_log=True),

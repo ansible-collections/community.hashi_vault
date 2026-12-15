@@ -87,3 +87,24 @@ A note about timeouts
 Consider setting the ``timeout`` option appropriately when using retries, as a connection timeout doesn't count toward time between retries (backoff). A long timeout can cause very long delays for a connection that isn't going to recover, multiplied by number of retries.
 
 However, also consider the type of request being made, and the auth method in use. Because Vault auth methods may have their own dependencies on other systems (an LDAP server, a cloud provider like AWS, a required MFA prompt that depends on a human to respond), the time to complete a request could be quite long, and setting a timeout too short will prevent an otherwise successful request from completing.
+
+Using a Vault token helper
+==========================
+
+The Vault CLI can delegate the storage of its token to an external program called a `token helper <https://developer.hashicorp.com/vault/docs/commands/token-helper>`_. If you log in with the Vault CLI outside of Ansible and your token is kept by such a helper, the ``token`` auth method can retrieve it by setting the ``token_helper`` option to the path of the helper executable.
+
+.. code-block:: yaml+jinja
+
+    - name: Read a secret with the token returned by a token helper
+      ansible.builtin.debug:
+        msg: "{{ lookup('community.hashi_vault.vault_read', 'secret/data/hello', token_helper='/usr/local/bin/my-token-helper') }}"
+
+Like other options, it can also be set for all plugins through the ``ansible_hashi_vault_token_helper`` variable, the ``ANSIBLE_HASHI_VAULT_TOKEN_HELPER`` environment variable, or the ``token_helper`` key in the ``[hashi_vault_collection]`` section of ``ansible.cfg``.
+
+A few things to be aware of:
+
+* The helper is only used when no token was supplied (through the ``token`` option or the environment), and it takes precedence over the token file.
+* The helper is run with the single argument ``get``. The collection never stores or erases tokens through the helper, and other auth methods do not use it.
+* Token helpers usually rely on the ``VAULT_ADDR`` environment variable to tell Vault servers apart, so the helper is run with ``VAULT_ADDR`` set to the value of the ``url`` option, however that option was supplied.
+* The Vault CLI configuration file is not read; the helper configured there is not discovered automatically.
+* In modules, the helper is run on the target host.
