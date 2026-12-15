@@ -1,3 +1,86 @@
+# these tests must come first: the ansible_hashi_vault_token fact set further down
+# takes precedence over the token helper, and a fact cannot be unset.
+- name: Token helper tests
+  vars:
+    user_token: '{{ user_token_cmd.result.auth.client_token }}'
+    expected_policy: test-policy
+    ansible_hashi_vault_token_validate: true
+  block:
+    - name: Create a temporary directory for the token helper
+      delegate_to: localhost
+      ansible.builtin.tempfile:
+        state: directory
+      register: token_helper_dir
+
+    # the helper only returns the token when it is called with the "get" operation,
+    # and when VAULT_ADDR was set from the url option
+    - name: Create a token helper
+      delegate_to: localhost
+      ansible.builtin.copy:
+        dest: '{{ token_helper_dir.path }}/token-helper'
+        mode: '0700'
+        content: |
+          #!/bin/sh
+          [ "$1" = "get" ] || exit 2
+          [ "${VAULT_ADDR}" = "{{ ansible_hashi_vault_url }}" ] || { echo "unexpected VAULT_ADDR" >&2; exit 3; }
+          echo "{{ user_token }}"
+
+    - name: Authenticate with a token helper
+      set_fact:
+        response: "{{ lookup('vault_test_auth', token_helper=token_helper_dir.path ~ '/token-helper') }}"
+
+    - assert:
+        that:
+          - response.login.auth.client_token == user_token
+          - expected_policy in response.login.auth.policies
+
+    - name: Authenticate with an explicit token and a token helper
+      set_fact:
+        response: "{{ lookup('vault_test_auth', token='fake', token_validate=false, token_helper=token_helper_dir.path ~ '/token-helper') }}"
+
+    - assert:
+        that: response.login.auth.client_token == 'fake'
+
+    - name: Authenticate with a token helper that fails (failure expected)
+      set_fact:
+        response: "{{ lookup('vault_test_auth', url='https://unexpected.invalid', token_helper=token_helper_dir.path ~ '/token-helper', want_exception=true) }}"
+
+    - assert:
+        that:
+          - response is failed
+          - response.msg is search('failed with exit code 3')
+          - response.msg is search('unexpected VAULT_ADDR')
+
+    - name: Authenticate with a missing token helper (failure expected)
+      set_fact:
+        response: "{{ lookup('vault_test_auth', token_helper=token_helper_dir.path ~ '/missing', want_exception=true) }}"
+
+    - assert:
+        that:
+          - response is failed
+          - response.msg is search('could not be executed')
+
+    # task vars are not templated when used as vars, so we'll need to set_fact this evaluate the template
+    # see: https://github.com/ansible/ansible/issues/73268
+    # this is harmless for the tests that follow, since they all supply a token, which takes precedence.
+    - set_fact:
+        ansible_hashi_vault_token_helper: "{{ token_helper_dir.path ~ '/token-helper' }}"
+
+    - name: Authenticate with a token helper set through an Ansible var
+      set_fact:
+        response: "{{ lookup('vault_test_auth') }}"
+
+    - assert:
+        that: response.login.auth.client_token == user_token
+
+  always:
+    - name: Remove the temporary directory
+      delegate_to: localhost
+      ansible.builtin.file:
+        path: '{{ token_helper_dir.path }}'
+        state: absent
+      when: token_helper_dir.path is defined
+
 - name: Test token with no default policy (missing lookup-self)
   vars:
     user_token: '{{ user_token_no_default_policy_cmd.result.auth.client_token }}'

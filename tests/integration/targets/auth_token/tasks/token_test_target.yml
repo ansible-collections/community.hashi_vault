@@ -92,3 +92,79 @@
         that:
           - response.inner is failed
           - response.msg is search('Invalid Vault Token')
+
+- name: Token helper tests
+  vars:
+    user_token: '{{ user_token_cmd.result.auth.client_token }}'
+    expected_policy: test-policy
+  module_defaults:
+    vault_test_auth:
+      url: '{{ ansible_hashi_vault_url }}'
+  block:
+    - name: Create a temporary directory for the token helper
+      ansible.builtin.tempfile:
+        state: directory
+      register: token_helper_dir
+
+    # the helper only returns the token when it is called with the "get" operation,
+    # and when VAULT_ADDR was set from the url option
+    - name: Create a token helper
+      ansible.builtin.copy:
+        dest: '{{ token_helper_dir.path }}/token-helper'
+        mode: '0700'
+        content: |
+          #!/bin/sh
+          [ "$1" = "get" ] || exit 2
+          [ "${VAULT_ADDR}" = "{{ ansible_hashi_vault_url }}" ] || { echo "unexpected VAULT_ADDR" >&2; exit 3; }
+          echo "{{ user_token }}"
+
+    - name: Authenticate with a token helper
+      register: response
+      vault_test_auth:
+        token_helper: '{{ token_helper_dir.path }}/token-helper'
+        token_validate: true
+
+    - assert:
+        that:
+          - response.login.auth.client_token == user_token
+          - expected_policy in response.login.auth.policies
+
+    - name: Authenticate with an explicit token and a token helper
+      register: response
+      vault_test_auth:
+        token: fake
+        token_helper: '{{ token_helper_dir.path }}/token-helper'
+
+    - assert:
+        that: response.login.auth.client_token == 'fake'
+
+    - name: Authenticate with a token helper that fails (failure expected)
+      register: response
+      vault_test_auth:
+        url: https://unexpected.invalid
+        token_helper: '{{ token_helper_dir.path }}/token-helper'
+        want_exception: true
+
+    - assert:
+        that:
+          - response.inner is failed
+          - response.msg is search('failed with exit code 3')
+          - response.msg is search('unexpected VAULT_ADDR')
+
+    - name: Authenticate with a missing token helper (failure expected)
+      register: response
+      vault_test_auth:
+        token_helper: '{{ token_helper_dir.path }}/missing'
+        want_exception: true
+
+    - assert:
+        that:
+          - response.inner is failed
+          - response.msg is search('could not be executed')
+
+  always:
+    - name: Remove the temporary directory
+      ansible.builtin.file:
+        path: '{{ token_helper_dir.path }}'
+        state: absent
+      when: token_helper_dir.path is defined

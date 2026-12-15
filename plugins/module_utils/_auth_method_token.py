@@ -15,6 +15,7 @@ from __future__ import absolute_import, division, print_function
 __metaclass__ = type
 
 import os
+import subprocess
 
 from ansible_collections.community.hashi_vault.plugins.module_utils._hashi_vault_common import (
     HashiVaultAuthMethodBase,
@@ -26,7 +27,7 @@ class HashiVaultAuthMethodToken(HashiVaultAuthMethodBase):
     '''HashiVault option group class for auth: userpass'''
 
     NAME = 'token'
-    OPTIONS = ['token', 'token_path', 'token_file', 'token_validate']
+    OPTIONS = ['token', 'token_path', 'token_file', 'token_helper', 'token_validate']
 
     _LATE_BINDING_ENV_VAR_OPTIONS = {
         'token': dict(env=['VAULT_TOKEN']),
@@ -63,8 +64,51 @@ class HashiVaultAuthMethodToken(HashiVaultAuthMethodBase):
 
         return response
 
+    def _get_token_from_helper(self, token_helper):
+        '''runs an external token helper with the "get" operation and returns the token it prints'''
+
+        # Token helpers have no way of receiving the Vault address other than the environment,
+        # so the effective value of the url option is always exposed as VAULT_ADDR,
+        # regardless of how it was supplied (option, ansible var, INI, environment).
+        env = os.environ.copy()
+        url = self._options.get_option_default('url')
+        if url is not None:
+            env['VAULT_ADDR'] = url
+
+        # AnsibleModule.run_command() cannot be used here, because this code is shared
+        # between modules and plugins, and the latter have no AnsibleModule instance.
+        try:
+            result = subprocess.run(  # pylint: disable=ansible-bad-function
+                [token_helper, 'get'],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=env,
+                check=False,
+            )
+        except OSError as e:
+            raise HashiVaultValueError("The Vault token helper '%s' could not be executed: %s" % (token_helper, e))
+
+        if result.returncode != 0:
+            raise HashiVaultValueError(
+                "The Vault token helper '%s' failed with exit code %i: %s" % (
+                    token_helper,
+                    result.returncode,
+                    result.stderr.decode('utf-8', errors='replace').strip(),
+                )
+            )
+
+        token = result.stdout.decode('utf-8', errors='replace').strip()
+        if not token:
+            raise HashiVaultValueError("The Vault token helper '%s' did not return a token." % token_helper)
+
+        return token
+
     def validate(self):
         self.process_late_binding_env_vars(self._LATE_BINDING_ENV_VAR_OPTIONS)
+
+        if self._options.get_option_default('token') is None and self._options.get_option_default('token_helper') is not None:
+            self._options.set_option('token', self._get_token_from_helper(self._options.get_option('token_helper')))
 
         if self._options.get_option_default('token') is None and self._options.get_option_default('token_path') is not None:
             token_filename = os.path.join(
