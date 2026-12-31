@@ -19,8 +19,15 @@ from ......plugins.module_utils._auth_method_token import (
 
 from ......plugins.module_utils._hashi_vault_common import (
     HashiVaultAuthMethodBase,
+    HashiVaultOptionAdapter,
     HashiVaultValueError,
 )
+
+
+@pytest.fixture(autouse=True)
+def clean_env(monkeypatch):
+    monkeypatch.delenv('VAULT_TOKEN', raising=False)
+    monkeypatch.delenv('HOME', raising=False)
 
 
 @pytest.fixture
@@ -98,14 +105,152 @@ class TestAuthToken(object):
 
         assert adapter.get_option('token') == token
 
-    def test_auth_token_validate_by_path(self, auth_token, adapter, token_file_path, token_file_content):
+    @staticmethod
+    def _assert_token_option_not_set(set_opt):
+        assert not any(
+            (call.args and call.args[0] == 'token') or call.kwargs.get('key') == 'token'
+            for call in set_opt.call_args_list
+        )
+
+    def test_auth_token_validate_by_path(self, auth_token, adapter, client, token_file_path, token_file_content):
         head, tail = os.path.split(token_file_path)
         adapter.set_option('token_path', head)
         adapter.set_option('token_file', tail)
+        adapter.set_option('token_validate', False)
+
+        with mock.patch.object(adapter, 'set_option', wraps=adapter.set_option) as set_opt:
+            auth_token.validate()
+            assert adapter.get_option('token') is None
+            response = auth_token.authenticate(client, use_token=True, lookup_self=False)
+            assert adapter.get_option('token') is None
+            self._assert_token_option_not_set(set_opt)
+
+        assert response['auth']['client_token'] == token_file_content
+        assert client.token == token_file_content
+
+    def test_auth_token_validate_by_home_env(self, auth_token, adapter, client, tmp_path):
+        home_token = 'home-file-secret-token'
+        (tmp_path / '.vault-token').write_text(home_token + '\n')
+        adapter.set_option('token_validate', False)
+
+        with mock.patch.dict(os.environ, {'HOME': str(tmp_path)}):
+            with mock.patch.object(adapter, 'set_option', wraps=adapter.set_option) as set_opt:
+                auth_token.validate()
+                assert adapter.get_option('token') is None
+                response = auth_token.authenticate(client, use_token=True, lookup_self=False)
+                assert adapter.get_option('token') is None
+                self._assert_token_option_not_set(set_opt)
+
+        assert response['auth']['client_token'] == home_token
+        assert client.token == home_token
+
+    def test_auth_token_validate_by_env_var(self, auth_token, adapter, client):
+        env_token = 'env-secret-token'
+        adapter.set_option('token_validate', False)
+
+        with mock.patch.dict(os.environ, {'VAULT_TOKEN': env_token}):
+            with mock.patch.object(adapter, 'set_option', wraps=adapter.set_option) as set_opt:
+                auth_token.validate()
+                assert adapter.get_option('token') is None
+                response = auth_token.authenticate(client, use_token=True, lookup_self=False)
+                assert adapter.get_option('token') is None
+                self._assert_token_option_not_set(set_opt)
+
+        assert response['auth']['client_token'] == env_token
+        assert client.token == env_token
+
+    def test_auth_token_validate_ignores_env_when_option_missing(self, warner, deprecator, client, token_file_path, token_file_content):
+        minimal_adapter = HashiVaultOptionAdapter.from_dict({'token_path': None, 'token_file': '.vault-token', 'token_validate': False})
+        auth = HashiVaultAuthMethodToken(minimal_adapter, warner, deprecator)
+
+        with mock.patch.dict(os.environ, {'VAULT_TOKEN': 'env-should-be-ignored'}):
+            with pytest.raises(HashiVaultValueError, match=r'No Vault Token specified or discovered'):
+                auth.validate()
+
+        assert not minimal_adapter.has_option('token')
+
+        head, tail = os.path.split(token_file_path)
+        minimal_adapter.set_option('token_path', head)
+        minimal_adapter.set_option('token_file', tail)
+        with mock.patch.dict(os.environ, {'VAULT_TOKEN': 'env-should-be-ignored'}):
+            auth.validate()
+            response = auth.authenticate(client, use_token=True, lookup_self=False)
+
+        assert not minimal_adapter.has_option('token')
+        assert response['auth']['client_token'] == token_file_content
+        assert client.token == token_file_content
+
+    def test_auth_token_precedence_env_over_file(self, auth_token, adapter, client, token_file_path):
+        env_token = 'env-priority-token'
+        head, tail = os.path.split(token_file_path)
+        adapter.set_option('token_path', head)
+        adapter.set_option('token_file', tail)
+        adapter.set_option('token_validate', False)
+
+        with mock.patch.dict(os.environ, {'VAULT_TOKEN': env_token}):
+            with mock.patch.object(adapter, 'set_option', wraps=adapter.set_option) as set_opt:
+                auth_token.validate()
+                assert adapter.get_option('token') is None
+                response = auth_token.authenticate(client, use_token=True, lookup_self=False)
+                assert adapter.get_option('token') is None
+                self._assert_token_option_not_set(set_opt)
+
+        assert response['auth']['client_token'] == env_token
+        assert client.token == env_token
+
+    def test_auth_token_precedence_direct_over_env_and_file(self, auth_token, adapter, client, token, token_file_path):
+        head, tail = os.path.split(token_file_path)
+        adapter.set_option('token', token)
+        adapter.set_option('token_path', head)
+        adapter.set_option('token_file', tail)
+        adapter.set_option('token_validate', False)
+
+        with mock.patch.dict(os.environ, {'VAULT_TOKEN': 'env-lower-priority'}):
+            auth_token.validate()
+
+        assert adapter.get_option('token') == token
+        response = auth_token.authenticate(client, use_token=True, lookup_self=False)
+        assert adapter.get_option('token') == token
+        assert response['auth']['client_token'] == token
+        assert client.token == token
+
+    def test_auth_token_validate_resets_cached_token(self, auth_token, adapter, client, token_file_path, token_file_content):
+        head, tail = os.path.split(token_file_path)
+        adapter.set_option('token_path', head)
+        adapter.set_option('token_file', tail)
+        adapter.set_option('token_validate', False)
 
         auth_token.validate()
+        first_response = auth_token.authenticate(client, use_token=True, lookup_self=False)
+        assert first_response['auth']['client_token'] == token_file_content
+        assert client.token == token_file_content
 
-        assert adapter.get_option('token') == token_file_content
+        # Overwrite cached token on a subsequent valid validate()
+        second_token = 'second-env-token'
+        with mock.patch.dict(os.environ, {'VAULT_TOKEN': second_token}):
+            auth_token.validate()
+        second_response = auth_token.authenticate(client, use_token=True, lookup_self=False)
+        assert second_response['auth']['client_token'] == second_token
+        assert client.token == second_token
+
+        # Clear cached token when a subsequent validate() fails
+        adapter.set_option('token_path', None)
+        with pytest.raises(HashiVaultValueError, match=r'No Vault Token specified or discovered'):
+            auth_token.validate()
+
+        stale_response = auth_token.authenticate(client, use_token=True, lookup_self=False)
+        assert stale_response['auth']['client_token'] is None
+        assert client.token is None
+
+    def test_auth_token_authenticate_without_validate_and_no_token(self, auth_token, adapter, client):
+        adapter.set_option('token_validate', False)
+
+        with mock.patch.dict(os.environ, {'VAULT_TOKEN': 'should-not-be-read'}):
+            response = auth_token.authenticate(client, use_token=True, lookup_self=False)
+
+        assert response['auth']['client_token'] is None
+        assert client.token is None
+        assert adapter.get_option('token') is None
 
     @pytest.mark.parametrize('opt_patch', [
         {},
