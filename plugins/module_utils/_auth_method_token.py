@@ -29,13 +29,13 @@ class HashiVaultAuthMethodToken(HashiVaultAuthMethodBase):
     OPTIONS = ['token', 'token_path', 'token_file', 'token_validate']
 
     _LATE_BINDING_ENV_VAR_OPTIONS = {
-        'token': dict(env=['VAULT_TOKEN']),
         'token_path': dict(env=['HOME']),
     }
 
     def __init__(self, option_adapter, warning_callback, deprecate_callback):
         super(HashiVaultAuthMethodToken, self).__init__(option_adapter, warning_callback, deprecate_callback)
-
+        self._token = None
+        
     def _simulate_login_response(self, token, lookup_response=None):
         '''returns a similar structure to a login method's return, optionally incorporating a lookup-self response'''
 
@@ -64,9 +64,15 @@ class HashiVaultAuthMethodToken(HashiVaultAuthMethodBase):
         return response
 
     def validate(self):
+        self._token = None
         self.process_late_binding_env_vars(self._LATE_BINDING_ENV_VAR_OPTIONS)
 
-        if self._options.get_option_default('token') is None and self._options.get_option_default('token_path') is not None:
+        token = self._options.get_option_default('token')
+
+        if token is None and self._options.has_option('token'):
+            token = os.environ.get('VAULT_TOKEN')
+    
+        if token is None and self._options.get_option_default('token_path') is not None:
             token_filename = os.path.join(
                 self._options.get_option('token_path'),
                 self._options.get_option('token_file')
@@ -75,15 +81,19 @@ class HashiVaultAuthMethodToken(HashiVaultAuthMethodBase):
                 if not os.path.isfile(token_filename):
                     raise HashiVaultValueError("The Vault token file '%s' was found but is not a file." % token_filename)
                 with open(token_filename) as token_file:
-                    self._options.set_option('token', token_file.read().strip())
+                    token = token_file.read().strip()
+                    
+        self._token = token
 
-        if self._options.get_option_default('token') is None:
+        if self._token is None:
             raise HashiVaultValueError("No Vault Token specified or discovered.")
 
     def authenticate(self, client, use_token=True, lookup_self=False):
-        token = self._options.get_option('token')
+        token = self._options.get_option_default('token')
+        if token is None:
+            token = self._token
         validate = self._options.get_option_default('token_validate')
-
+        
         response = None
 
         if use_token:
