@@ -1,4 +1,3 @@
 ---
 security_fixes:
   - token auth method - avoid writing tokens loaded from ``token_file`` or ``VAULT_TOKEN`` into module/plugin options so they are not exposed in Ansible module invocation logs (https://github.com/ansible-collections/community.hashi_vault/issues/511).
-  
