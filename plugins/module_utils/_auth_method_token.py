@@ -35,7 +35,7 @@ class HashiVaultAuthMethodToken(HashiVaultAuthMethodBase):
     def __init__(self, option_adapter, warning_callback, deprecate_callback):
         super(HashiVaultAuthMethodToken, self).__init__(option_adapter, warning_callback, deprecate_callback)
         self._token = None
-        
+
     def _simulate_login_response(self, token, lookup_response=None):
         '''returns a similar structure to a login method's return, optionally incorporating a lookup-self response'''
 
@@ -71,7 +71,7 @@ class HashiVaultAuthMethodToken(HashiVaultAuthMethodBase):
 
         if token is None and self._options.has_option('token'):
             token = os.environ.get('VAULT_TOKEN')
-    
+
         if token is None and self._options.get_option_default('token_path') is not None:
             token_filename = os.path.join(
                 self._options.get_option('token_path'),
@@ -82,7 +82,7 @@ class HashiVaultAuthMethodToken(HashiVaultAuthMethodBase):
                     raise HashiVaultValueError("The Vault token file '%s' was found but is not a file." % token_filename)
                 with open(token_filename) as token_file:
                     token = token_file.read().strip()
-                    
+
         self._token = token
 
         if self._token is None:
@@ -93,7 +93,7 @@ class HashiVaultAuthMethodToken(HashiVaultAuthMethodBase):
         if token is None:
             token = self._token
         validate = self._options.get_option_default('token_validate')
-        
+
         response = None
 
         if use_token:
